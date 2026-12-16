@@ -4,9 +4,9 @@ const checkbox = (page: Page, label: string) =>
   page.locator("label", { hasText: label }).locator("input");
 
 test.beforeEach(async ({ page }) => {
-  await page.goto("/make-times-forward/");
+  await page.goto("/");
   await page.evaluate(() => localStorage.clear());
-  await page.goto("/make-times-forward/#/settings");
+  await page.goto("/settings");
 });
 
 test("persisting toggled settings across a reload", async ({ page }) => {

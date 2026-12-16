@@ -8,9 +8,9 @@ const importFixture = path.join(
 );
 
 test.beforeEach(async ({ page }) => {
-  await page.goto("/make-times-forward/");
+  await page.goto("/");
   await page.evaluate(() => localStorage.clear());
-  await page.goto("/make-times-forward/#/edit-schedule");
+  await page.goto("/edit-schedule");
 });
 
 test("imports a schedule from a file", async ({ page }) => {
