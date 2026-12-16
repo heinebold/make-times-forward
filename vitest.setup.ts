@@ -41,6 +41,20 @@ function installStorage(name: string) {
 
 installStorage("localStorage");
 
+const dialogPrototype = HTMLDialogElement.prototype;
+if (typeof dialogPrototype.showModal !== "function") {
+  dialogPrototype.showModal = function () {
+    this.setAttribute("open", "");
+  };
+  dialogPrototype.show = dialogPrototype.showModal;
+  dialogPrototype.close = function () {
+    if (this.hasAttribute("open")) {
+      this.removeAttribute("open");
+      this.dispatchEvent(new Event("close"));
+    }
+  };
+}
+
 beforeEach(() => {
   globalThis.localStorage?.clear();
 });

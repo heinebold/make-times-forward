@@ -30,7 +30,6 @@
         <li><a href="https://router.vuejs.org/">vue-router</a></li>
         <li><a href="https://pinia.vuejs.org/">pinia</a></li>
         <li><a href="https://day.js.org/">dayjs</a></li>
-        <li><a href="https://vue-final-modal.org/">vue-final-modal</a></li>
         <li>
           <a href="https://sherwinshen.github.io/vue3-text-clamp"
             >vue3-text-clamp</a
