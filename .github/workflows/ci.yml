@@ -5,36 +5,180 @@ on:
     branches: [main]
   pull_request:
 
+# PRs cancel their in-flight predecessor; main runs NEVER cancel — a
+# cancelled run between semantic-release's tag push and the image job
+# would leave a released tag with no image, and the next push sees no
+# new commits since that tag (released=false) so the image job never
+# re-runs: permanent silent drift. Queued main runs supersede each
+# other, so nothing piles up.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  check:
+  gate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
-      - run: npm run lint
-      - run: npm run type-check
-      - run: npm run test:unit -- --run
-      - run: npm run build
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm test
+      - run: pnpm build
 
   e2e:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
-      - run: npm run build-only
-      - run: npx playwright install --with-deps chromium
-      - run: npx playwright test
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/cache@v6
         with:
-          name: playwright-report
-          path: playwright-report/
-          retention-days: 7
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ hashFiles('pnpm-lock.yaml') }}
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm e2e
+
+  release:
+    needs: [gate, e2e]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # tag v<x.y.z> + GitHub Release
+    outputs:
+      released: ${{ steps.release.outputs.released }}
+      version: ${{ steps.release.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # semantic-release walks tags + history
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Record the newest release tag
+        run: echo "TAG_BEFORE=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || echo none)" >> "$GITHUB_ENV"
+      - run: pnpm exec semantic-release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Detect the release and export its version
+        id: release
+        run: |
+          git fetch --tags origin
+          TAG_AFTER=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || echo none)
+          NEWEST=$(git describe --tags --abbrev=0 --match 'v*' origin/main 2>/dev/null || echo none)
+          echo "release tags: $TAG_BEFORE -> $TAG_AFTER"
+          # A retried run after a mid-flight GitHub error finds the tag
+          # the failed attempt already pushed – before/after look
+          # identical, so the diff alone would never fire the image
+          # job. The tag on this very SHA is this run's release, but
+          # only while it stays main's newest: re-running an old
+          # release run must not rebuild the past over the aliases.
+          if [ "$TAG_AFTER" != "$TAG_BEFORE" ]; then
+            echo "released=true" >> "$GITHUB_OUTPUT"
+            echo "version=${TAG_AFTER#v}" >> "$GITHUB_OUTPUT"
+          elif [ "$TAG_AFTER" != "none" ] && [ "$TAG_AFTER" = "$NEWEST" ] && [ "$(git rev-list -n 1 "$TAG_AFTER")" = "$GITHUB_SHA" ]; then
+            echo "released=true" >> "$GITHUB_OUTPUT"
+            echo "version=${TAG_AFTER#v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "released=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  # The image publishes in the SAME run as the release: a tag pushed
+  # by GITHUB_TOKEN creates no push event, so a tag-triggered
+  # workflow would never fire (the tag's image would silently never
+  # exist until this was understood — settled in fechtkurs-planner
+  # first). The release job exports the version; this job builds at
+  # GITHUB_SHA, which is exactly the commit the tag points at.
+  image:
+    needs: [release]
+    if: needs.release.outputs.released == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write # push to ghcr.io
+    steps:
+      - uses: actions/checkout@v7
+      - name: Derive tag aliases
+        env:
+          V: ${{ needs.release.outputs.version }}
+        run: |
+          [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "bad version: $V"; exit 1; }
+          echo "VERSION=$V" >> "$GITHUB_ENV"
+          echo "VERSION_MINOR=${V%.*}" >> "$GITHUB_ENV"
+          echo "VERSION_MAJOR=${V%.*.*}" >> "$GITHUB_ENV"
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Build + load into the runner daemon for the smoke test; the
+      # push build below reuses the buildkit cache, so it only uploads
+      # layers. Verify BEFORE pushing: a broken image never lands in
+      # ghcr and the rolling aliases never move to a broken build.
+      - name: Build (load for smoke test)
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          build-args: |
+            APP_VERSION=${{ needs.release.outputs.version }}
+          tags: ghcr.io/heinebold/make-times-forward:${{ env.VERSION }}
+          cache-from: type=gha
+      - name: Smoke test the built image
+        run: |
+          docker run -d --name smoke -p 3002:3002 ghcr.io/heinebold/make-times-forward:$VERSION
+          trap 'docker rm -f smoke' EXIT
+          STATUS=starting
+          for i in $(seq 1 30); do
+            STATUS=$(docker inspect -f '{{.State.Health.Status}}' smoke)
+            [ "$STATUS" = healthy ] && break
+            sleep 1
+          done
+          [ "$STATUS" = healthy ] || { echo "container never became healthy: $STATUS"; exit 1; }
+          curl -sf http://127.0.0.1:3002/api/health | grep -q "\"version\":\"$VERSION\"" || {
+            echo "health payload version mismatch:"; curl -sf http://127.0.0.1:3002/api/health; exit 1;
+          }
+      - name: Push release tags
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: true
+          build-args: |
+            APP_VERSION=${{ needs.release.outputs.version }}
+          tags: |
+            ghcr.io/heinebold/make-times-forward:${{ env.VERSION }}
+            ghcr.io/heinebold/make-times-forward:${{ env.VERSION_MINOR }}
+            ghcr.io/heinebold/make-times-forward:${{ env.VERSION_MAJOR }}
+            ghcr.io/heinebold/make-times-forward:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      # workflow_dispatch, not repository_dispatch: the PAT needs only
+      # Actions:write instead of Contents:write — a stolen token can
+      # run workflows infra defined, not push to it. Coupling: bump.yaml
+      # must exist on main or this 404s (accepted; infra merges first).
+      # $VERSION (validated above) is the release — GITHUB_REF_NAME is
+      # main here, not the tag. curl -sf makes a failed dispatch fail
+      # the job; an image the infra repo never learns about is silent
+      # drift.
+      - name: Notify strato-infra
+        env:
+          GH_DISPATCH_TOKEN: ${{ secrets.STRATO_INFRA_DISPATCH_TOKEN }}
+        run: |
+          curl -sf -X POST \
+            -H "Authorization: Bearer $GH_DISPATCH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            https://api.github.com/repos/heinebold/strato-infra/actions/workflows/bump.yaml/dispatches \
+            -d "{\"ref\":\"main\",\"inputs\":{\"app\":\"make-times-forward\",\"tag\":\"$VERSION\"}}"

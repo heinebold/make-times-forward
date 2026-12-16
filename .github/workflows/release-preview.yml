@@ -1,0 +1,74 @@
+name: Release Preview
+
+# The PR release preview. A dry-run of the release analyzer tells which
+# version a PR would cut if merged as of its head – reported as ONE
+# exclusive label on the PR, with "release: none" applied explicitly so a
+# none verdict stays distinguishable from "not analyzed".
+#
+# Labels are PR state, not per-SHA like the check runs this replaced:
+# before writing, the head SHA is re-read and a raced (stale) analysis is
+# skipped – the newer run analyzes and labels the newer head. Fork PRs
+# skip: their read-only token cannot write labels (the post-release
+# re-anchor CAN label them; it runs on main – release-refresh.yml).
+#
+# The step summary carries what a label cannot: the exact next version.
+
+on:
+  pull_request:
+
+concurrency:
+  group: release-preview-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+  # Label CRUD lives under the Issues permission: pull-requests covers
+  # adding/removing a label on a PR, but CREATING the four release: labels
+  # needs issues: write.
+  issues: write
+
+jobs:
+  # The checkout IS the merge ref – the "if merged now" tree – with full
+  # history plus tags, because the analyzer walks back to the last
+  # release tag.
+  preview-pr:
+    name: preview (this PR)
+    if: github.event.pull_request.head.repo.fork == false
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Dry-run the release analysis
+        env:
+          HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
+          MERGE_SHA: ${{ github.sha }} # pull_request: the merge-ref commit
+        run: |
+          # Capture before eval: a failing dry-run must abort the step, not
+          # vanish into an empty eval whose exit status is discarded.
+          OUT=$(scripts/release-preview.sh "$HEAD_BRANCH" "$MERGE_SHA")
+          eval "$OUT"
+          echo "PREVIEW_TYPE=$PREVIEW_TYPE" >> "$GITHUB_ENV"
+          echo "PREVIEW_VERSION=$PREVIEW_VERSION" >> "$GITHUB_ENV"
+      - name: Sync the verdict label
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # exit 3 = raced head: the newer run owns the verdict, skip is green
+          scripts/sync-release-label.sh "$PR_NUMBER" "$HEAD_SHA" || [ $? -eq 3 ]
+      - name: Step summary
+        run: |
+          if [ "$PREVIEW_TYPE" = none ]; then
+            echo "No release would be created if merged: no feat/fix/perf commits since the last release." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Would release **v${PREVIEW_VERSION}** (${PREVIEW_TYPE}) if merged." >> "$GITHUB_STEP_SUMMARY"
+          fi

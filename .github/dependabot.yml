@@ -1,0 +1,57 @@
+version: 2
+# Dependabot, not Renovate: this repo is private — the Mend app is
+# OSS-only, and self-hosted Renovate PRs via GITHUB_TOKEN cannot
+# trigger CI.
+updates:
+  - package-ecosystem: "npm"
+    directory: "/" # single package: root manifest + pnpm-lock.yaml
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      # Production bumps ship to the released image: the standard
+      # semantic-release analyzer maps fix to a patch release, and the
+      # image job publishes it. Dev-only updates keep the chore prefix
+      # and deploy nothing (recorded rule). A major dep update that
+      # passes the gate releases as a patch too — the app version
+      # tracks observable behavior, not dependency internals (settled).
+      prefix: "fix(deps)"
+      prefix-development: "chore(deps)"
+    groups:
+      production:
+        dependency-type: "production"
+      development:
+        dependency-type: "development"
+    ignore:
+      # typescript-eslint (via @vue/eslint-config-typescript) and
+      # vue-tsc cap TS <6.1.0; proposing higher bumps is PR spam until
+      # the coordinated toolchain bump happens.
+      - dependency-name: "typescript"
+        versions: [">=6.1.0"]
+
+  - package-ecosystem: "github-actions"
+    directory: "/" # scans .github/workflows (+ a root action.yml – none here)
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    commit-message:
+      # Workflow changes never touch the shipped app: chore releases
+      # nothing, so a merged actions bump deploys nothing.
+      prefix: "chore(ci)"
+    groups:
+      actions: # one gate-verified PR per week for all action pins
+        patterns: ["*"]
+
+  - package-ecosystem: "docker"
+    directory: "/" # the root Dockerfile's two FROM stages
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    commit-message:
+      # Base image bumps ship inside the released image – same patch
+      # rule as production deps (settled).
+      prefix: "fix(deps)"
+    # No groups: a node major (27-alpine) must stay a separable PR –
+    # it only merges together with the coordinated mise/CI/runtime bump.
+    # docker-compose absent: compose.yaml pins only our own unpublished
+    # :dev tag – nothing to update.

@@ -13,38 +13,40 @@ In case you speak German, you will also be annoyed by the horrible pun that gave
 ## Project Setup
 
 ```sh
-npm install
+pnpm install
 ```
 
 ### Compile and Hot-Reload for Development
 
 ```sh
-npm run dev
+pnpm dev
 ```
 
 ### Type-Check, Compile and Minify for Production
 
 ```sh
-npm run build
+pnpm build
 ```
 
 ### Run Unit Tests with [Vitest](https://vitest.dev/)
 
 ```sh
-npm run test:unit
+pnpm test
 ```
 
 ### Run End-to-End Tests with [Playwright](https://playwright.dev/)
 
+Runs against the containerized app (needs Docker): builds the image,
+brings it up via compose, tears it down afterwards.
+
 ```sh
-npm run build
-npm run test:e2e
+pnpm e2e
 ```
 
 ### Lint with [ESLint](https://eslint.org/)
 
 ```sh
-npm run lint
+pnpm lint
 ```
 
 ## Attribution
