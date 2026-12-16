@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { mount } from "@vue/test-utils";
-import { createVfm } from "vue-final-modal";
 import ConfirmationModal from "../ConfirmationModal.vue";
 
 const settle = async (wrapper: ReturnType<typeof mount>) => {
@@ -25,7 +24,6 @@ function mountModal(
       confirm: "Yes",
       ...slots,
     },
-    global: { plugins: [createVfm()] },
   });
 }
 
@@ -45,7 +43,6 @@ describe("The ConfirmationModal component", () => {
   it("does not render when closed", () => {
     mount(ConfirmationModal, {
       props: { modelValue: false },
-      global: { plugins: [createVfm()] },
     });
 
     expect(modalContent()).toBeNull();
@@ -86,7 +83,9 @@ describe("The ConfirmationModal component", () => {
     const wrapper = mountModal({ clickToClose: true });
     await settle(wrapper);
 
-    const root = document.querySelector(".vfm") as HTMLElement;
+    const root = document.querySelector(
+      "dialog.modal-container",
+    ) as HTMLElement;
     expect(root).not.toBeNull();
     root.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
     root.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
