@@ -11,9 +11,13 @@ export default defineConfig({
   fullyParallel: false,
   workers: 1,
   retries: 0,
-  reporter: "list",
+  // github adds the inline PR annotations; list stays the readable log.
+  reporter: [["github"], ["list"]],
   use: {
     baseURL: process.env.E2E_BASE_URL ?? "http://127.0.0.1:4644",
+    // Failure-time state (DOM, network, screenshot) without trying to
+    // reproduce; CI uploads test-results/ only when the job failed.
+    trace: "retain-on-failure",
   },
   projects: [
     {
