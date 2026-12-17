@@ -135,4 +135,26 @@ describe("static server", () => {
       rmSync(outside, { force: true });
     }
   });
+
+  it("answers health with a query string as JSON, not the SPA fallback", async () => {
+    const res = await respond("GET", "/api/health?cachebust=1");
+    expect(res.statusCode).toBe(200);
+    expect(JSON.parse(res.body())).toEqual({ status: "ok" });
+  });
+
+  it("answers malformed percent-encoding with 400, not 500", async () => {
+    const res = await respond("GET", "/%zz");
+    expect(res.statusCode).toBe(400);
+  });
+
+  it("tears down the response on a read error instead of the process", async () => {
+    // stat succeeds on a directory; the stream open then fails (EISDIR)
+    // — the exact stat/read race the pipeline guard exists for.
+    mkdirSync(join(dist, "weird.txt"));
+    const res = mockRes();
+    await expect(
+      handler(mockReq("GET", "/weird.txt"), res),
+    ).resolves.toBeUndefined();
+    expect(res.destroyed).toBe(true);
+  });
 });

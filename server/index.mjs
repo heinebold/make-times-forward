@@ -11,6 +11,7 @@ import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import { extname, join, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { pipeline } from "node:stream/promises";
 
 const MIME = {
   ".css": "text/css; charset=utf-8",
@@ -35,7 +36,11 @@ export function createStaticHandler(distDir) {
         res.writeHead(405, { allow: "GET, HEAD" }).end();
         return;
       }
-      if (req.url === "/api/health") {
+      // Parsed once, health first: a raw req.url compare would miss
+      // probe URLs with query strings and answer them with the SPA
+      // fallback — a false-healthy HTML 200.
+      const rawPathname = new URL(req.url, "http://localhost").pathname;
+      if (rawPathname === "/api/health") {
         const payload = process.env.APP_VERSION
           ? { status: "ok", version: process.env.APP_VERSION }
           : { status: "ok" };
@@ -46,9 +51,15 @@ export function createStaticHandler(distDir) {
         return;
       }
 
-      const pathname = decodeURIComponent(
-        new URL(req.url, "http://localhost").pathname,
-      );
+      let pathname;
+      try {
+        pathname = decodeURIComponent(rawPathname);
+      } catch {
+        // Malformed escapes (%zz) are the client's fault: 400, not the
+        // outer 500.
+        res.writeHead(400).end();
+        return;
+      }
       // Extensionless paths are router routes (/, /settings, …): fall
       // back to index.html. Paths with an extension must resolve to a
       // real file INSIDE dist — serving HTML for a dead hashed chunk
@@ -82,7 +93,12 @@ export function createStaticHandler(distDir) {
       if (req.method === "HEAD") {
         res.end();
       } else {
-        createReadStream(file).pipe(res);
+        // pipeline (not pipe): a read error between stat and open
+        // rejects here and tears down the response — pipe would emit
+        // an unhandled stream error and kill the process.
+        await pipeline(createReadStream(file), res).catch(() => {
+          res.destroy();
+        });
       }
     } catch {
       if (!res.headersSent) res.writeHead(500);
