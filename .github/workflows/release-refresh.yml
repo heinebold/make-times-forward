@@ -1,0 +1,115 @@
+name: Release Refresh
+
+# The post-release re-anchor: a release moves the last-release tag,
+# re-anchoring EVERY open PR's preview verdict, so all of them are
+# recomputed here. (The per-push verdict lives in release-preview.yml.)
+#
+# The trigger can't be a tag push: semantic-release tags with GITHUB_TOKEN
+# and events it creates start no workflow runs (why the image job lives
+# inside ci.yml too). Instead the job fires when the CI run on main
+# COMPLETES – the run whose release job pushed the tag – and asks itself
+# whether a v* tag now points at that run's own head SHA. The check is a
+# snapshot taken after the tag exists; no race. Even a post-release
+# image-job failure leaves the tag in place, so the refresh still fires.
+# Non-releasing main pushes exit early: a green run that re-anchors
+# nothing.
+#
+# Labels are PR state, not per-SHA like the check runs this replaced:
+# before writing, the head SHA is re-read and a raced (stale) analysis is
+# skipped – the PR's own run analyzes and labels the newer head. Fork PRs
+# included: this runs on main with write access and labels them too
+# (their own per-push runs cannot).
+#
+# The step summary carries what a label cannot: the exact next version.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+# No cancelling here (unlike the per-PR preview): a refresh cancelled
+# mid-loop between the tag push and a PR's label write would leave that
+# PR re-anchored to the older tag, with nothing re-triggering it until
+# its next push. Queued replacement runs re-decide at their own gate –
+# the last one always anchors against the newest tag.
+concurrency:
+  group: release-preview-refresh
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  pull-requests: write
+  # Label CRUD lives under the Issues permission: pull-requests covers
+  # adding/removing a label on a PR, but CREATING the four release: labels
+  # needs issues: write.
+  issues: write
+
+# One job, one green exit either way: the gate step decides, and the
+# install/refresh steps shell-guard on it – no step-level if, nothing
+# ever renders as skipped.
+jobs:
+  refresh:
+    name: refresh all open PRs
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # analyzer walks tags + history
+      - name: Does a v* tag point at the triggering run's head SHA?
+        env:
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "bad head sha: '$HEAD_SHA'"; exit 1; }
+          # ^{} covers annotated tags: their ref points at the tag object,
+          # the peeled ref at the commit; lightweight tags list as plain
+          # refs. Either way landing on the head SHA means a release.
+          if [ -n "$(git ls-remote origin 'refs/tags/v*' 'refs/tags/v*^{}' | grep "^$HEAD_SHA" || true)" ]; then
+            echo "RELEASED=true" >> "$GITHUB_ENV"
+          else
+            echo "RELEASED=false" >> "$GITHUB_ENV"
+            echo "No release on this run – nothing to re-anchor." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+      - name: Install dependencies
+        run: |
+          [ "${RELEASED:-false}" = true ] || exit 0
+          pnpm install --frozen-lockfile
+      # One clone, one install, one dry-run per open PR. The merge ref is
+      # GitHub's standing "if merged now" tree; a PR without one
+      # (conflict) is skipped until it merges.
+      - name: Refresh every open main-targeting PR
+        run: |
+          [ "${RELEASED:-false}" = true ] || exit 0
+          printf '| PR | verdict | next version |\n|---|---|---|\n' >> "$GITHUB_STEP_SUMMARY"
+          # The PR list is captured first: a failed list must fail the job,
+          # while heredoc feeding keeps the loop in the main shell (so the
+          # eval'd verdicts reach the same iteration's label sync).
+          PRS=$(gh pr list --state open --base main --limit 200 \
+            --json number,headRefName,headRefOid \
+            --jq '.[] | [.number, .headRefName, .headRefOid] | @tsv')
+          while IFS=$'\t' read -r N BRANCH SHA; do
+            [ -n "$N" ] || continue
+            if ! git fetch -q origin "refs/pull/$N/merge"; then
+              echo "skipping #$N: no merge ref" >&2
+              continue
+            fi
+            if ! OUT=$(scripts/release-preview.sh "$BRANCH" "$(git rev-parse FETCH_HEAD)"); then
+              echo "::warning::dry-run failed for #$N"
+              continue
+            fi
+            eval "$OUT"
+            RC=0
+            scripts/sync-release-label.sh "$N" "$SHA" || RC=$?
+            case $RC in
+              0) printf '| #%s | %s | %s |\n' "$N" "release: $PREVIEW_TYPE" "${PREVIEW_VERSION:+v$PREVIEW_VERSION}" >> "$GITHUB_STEP_SUMMARY" ;;
+              3) printf '| #%s | skipped: head moved | |\n' "$N" >> "$GITHUB_STEP_SUMMARY" ;;
+              *) echo "::warning::label sync failed for #$N (rc=$RC)" ;;
+            esac
+          done <<< "$PRS"

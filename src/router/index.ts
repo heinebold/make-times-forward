@@ -1,18 +1,10 @@
-import {
-  createRouter,
-  createWebHashHistory,
-  createWebHistory,
-} from "vue-router";
+import { createRouter, createWebHistory } from "vue-router";
 import HomeView from "../views/HomeView.vue";
 import SettingsView from "../views/SettingsView.vue";
 import EditScheduleView from "../views/EditScheduleView.vue";
 
-const historyMode = import.meta.env.VITE_SERVER_SUPPORTS_HISTORY
-  ? createWebHistory
-  : createWebHashHistory;
-
 const router = createRouter({
-  history: historyMode(import.meta.env.BASE_URL),
+  history: createWebHistory(import.meta.env.BASE_URL),
   routes: [
     {
       path: "/",

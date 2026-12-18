@@ -1,0 +1,22 @@
+# The local containerized runtime: just the app, on a loopback port.
+# `pnpm docker:build && docker compose up` → http://localhost:8081 —
+# localhost is a secure context, so the PWA/service worker works here.
+# (No proxy in this repo — the VPS front line is infra's; see
+# AGENTS.md.) The `:dev` tag is a name CI never publishes (CI owns the
+# release tags and aliases); `docker compose build` / `up --build`
+# build the same image via the build key below. No env file is needed
+# — every variable carries a local-safe default (loopback bind, port
+# 8081 — one off the planner's 8080 so both stacks run side by side,
+# image tag `:dev`); override via shell env when needed.
+services:
+  app:
+    build:
+      context: .
+      args:
+        # pnpm docker:build bakes dev-<shortsha> instead — this is the
+        # fallback when compose builds the image itself.
+        APP_VERSION: dev-compose
+    image: ghcr.io/heinebold/make-times-forward:${MTF_IMAGE_TAG:-dev}
+    restart: unless-stopped
+    ports:
+      - "${MTF_BIND:-127.0.0.1}:${MTF_HTTP:-8081}:3002"

@@ -1,0 +1,11 @@
+.git
+.gitignore
+AGENTS.md
+README.md
+.github
+.vscode
+node_modules
+dist
+playwright-report
+test-results
+e2e

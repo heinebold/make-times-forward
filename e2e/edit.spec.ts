@@ -1,9 +1,9 @@
 import { expect, test } from "@playwright/test";
 
 test.beforeEach(async ({ page }) => {
-  await page.goto("/make-times-forward/");
+  await page.goto("/");
   await page.evaluate(() => localStorage.clear());
-  await page.goto("/make-times-forward/#/edit-schedule");
+  await page.goto("/edit-schedule");
 });
 
 test("adds an item in edit mode and shows it on the home page", async ({
@@ -25,7 +25,7 @@ test("adds an item in edit mode and shows it on the home page", async ({
     page.locator(".schedule-item .title", { hasText: "Keynote" }),
   ).toHaveCount(1);
 
-  await page.goto("/make-times-forward/");
+  await page.goto("/");
   await expect(
     page.locator(".schedule-item .title", { hasText: "Keynote" }).first(),
   ).toBeVisible();
