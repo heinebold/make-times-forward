@@ -47,7 +47,7 @@ jobs:
           key: playwright-${{ hashFiles('pnpm-lock.yaml') }}
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm e2e
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         # Failure-time evidence (trace.zip per failed test) without
         # trying to reproduce; green runs upload nothing.
         if: failure()
