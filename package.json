@@ -27,15 +27,15 @@
     "workbox-window": "^7.4.1"
   },
   "devDependencies": {
-    "@pinia/testing": "^2.0.1",
-    "@playwright/test": "^1.64.0",
+    "@pinia/testing": "^2.0.3",
+    "@playwright/test": "^1.66.1",
     "@semantic-release/commit-analyzer": "^14.0.0",
     "@semantic-release/github": "^13.0.0",
     "@semantic-release/release-notes-generator": "^15.0.1",
     "@types/file-saver": "^2.0.5",
     "@types/jsdom": "^30.0.0",
     "@types/node": "^26.6.12",
-    "@vitejs/plugin-vue": "^6.0.10",
+    "@vitejs/plugin-vue": "^6.1.2",
     "@vue/eslint-config-prettier": "^10.2.0",
     "@vue/eslint-config-typescript": "^14.9.0",
     "@vue/test-utils": "^2.6.0",
@@ -51,6 +51,6 @@
     "vite": "^8.3.4",
     "vite-plugin-pwa": "^2.0.0",
     "vitest": "^5.0.4",
-    "vue-tsc": "^3.3.13"
+    "vue-tsc": "^3.4.3"
   }
 }
